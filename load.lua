@@ -1,5 +1,5 @@
 local PLACE_ID = 114933900009778
-local SCRIPT_URL = "https://raw.githubusercontent.com/darkflareplays8/dev-scripts/main/scripts/recon.lua"
+local SCRIPT_URL = "https://raw.githubusercontent.com/darkflareplays8/dev-scripts/main/scripts/recon.lua?v=2"
 local LOCAL_PATH = "scripts/recon.lua"
 
 if game.PlaceId ~= PLACE_ID then

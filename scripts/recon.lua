@@ -137,6 +137,14 @@ for _, entry in ipairs(ROOTS) do
 	end
 end
 
+local function formatArgs(args)
+	local parts = {}
+	for i = 1, args.n do
+		parts[#parts + 1] = serialize(args[i])
+	end
+	return table.concat(parts, ", ")
+end
+
 local callLog = {}
 
 local function buildText()
@@ -256,13 +264,7 @@ if getrawmetatable and setreadonly and getnamecallmethod and newcclosure then
 				local args = table.pack(...)
 				if (method == "FireServer" or method == "InvokeServer" or method == "Fire") and typeof(self) == "Instance" then
 					if #callLog < 300 then
-						local ok, text = pcall(function()
-							local parts = {}
-							for i = 1, args.n do
-								parts[#parts + 1] = serialize(args[i])
-							end
-							return table.concat(parts, ", ")
-						end)
+						local ok, text = pcall(formatArgs, args)
 						if ok then
 							table.insert(callLog, string.format("[%s] %s %s -> %s(%s)", os.date("%H:%M:%S"), method, self.ClassName, self:GetFullName(), text))
 							flush(false)
