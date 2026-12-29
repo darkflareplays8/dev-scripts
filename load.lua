@@ -1,10 +1,4 @@
--- Universal loader
--- Usage: loadstring(game:HttpGet("<raw url to load.lua>"))()
-
 local PLACE_ID = 114933900009778
-
--- TODO: replace with the real raw GitHub URL once the repo is pushed, e.g.
--- https://raw.githubusercontent.com/<user>/<repo>/main/scripts/oxycontin.lua
 local SCRIPT_URL = "https://raw.githubusercontent.com/darkflareplays8/dev-scripts/main/scripts/oxycontin.lua"
 local LOCAL_PATH = "scripts/oxycontin.lua"
 
@@ -21,7 +15,6 @@ end
 
 local source
 
--- Prefer the local file when the executor can read it; fall back to GitHub.
 if readfile and isfile then
     local ok, exists = pcall(isfile, LOCAL_PATH)
     if ok and exists then

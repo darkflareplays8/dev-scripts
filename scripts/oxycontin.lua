@@ -1,6 +1,3 @@
--- OxyContin Hub
--- Runs only in the target game (loader checks PlaceId before loading this file).
-
 local PLACE_ID = 114933900009778
 if game.PlaceId ~= PLACE_ID then
 	return
@@ -38,7 +35,6 @@ Window:Tag({
 	Border = true,
 })
 
--- Home tab (empty for now)
 local HomeTab = Window:Tab({
 	Title = "Home",
 	Icon = "house",
