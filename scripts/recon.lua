@@ -253,10 +253,10 @@ if getrawmetatable and setreadonly and getnamecallmethod and newcclosure then
 		if okSet then
 			mt.__namecall = newcclosure(function(self, ...)
 				local method = getnamecallmethod()
+				local args = table.pack(...)
 				if (method == "FireServer" or method == "InvokeServer" or method == "Fire") and typeof(self) == "Instance" then
 					if #callLog < 300 then
 						local ok, text = pcall(function()
-							local args = table.pack(...)
 							local parts = {}
 							for i = 1, args.n do
 								parts[#parts + 1] = serialize(args[i])
