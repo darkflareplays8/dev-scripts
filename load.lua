@@ -1,5 +1,6 @@
 local PLACE_ID = 114933900009778
-local SCRIPT_URL = "https://raw.githubusercontent.com/darkflareplays8/dev-scripts/main/scripts/recon.lua?v=2"
+local SCRIPT_URL = "https://raw.githubusercontent.com/darkflareplays8/dev-scripts/main/scripts/recon.lua"
+local CACHE_BUSTER = "?t=" .. tostring(os.time()) .. tostring(math.random(100000, 999999))
 local LOCAL_PATH = "scripts/recon.lua"
 
 if game.PlaceId ~= PLACE_ID then
@@ -27,7 +28,7 @@ end
 
 if not source then
     local ok, data = pcall(function()
-        return game:HttpGet(SCRIPT_URL)
+        return game:HttpGet(SCRIPT_URL .. CACHE_BUSTER)
     end)
     if ok and type(data) == "string" and #data > 0 then
         source = data
