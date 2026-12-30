@@ -7,6 +7,7 @@ local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
 local RunService = game:GetService("RunService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Lighting = game:GetService("Lighting")
 local LocalPlayer = Players.LocalPlayer
 
 local function getLocalDimension()
@@ -19,6 +20,11 @@ local function sameDimension(inst)
 		d = "overworld"
 	end
 	return d == getLocalDimension()
+end
+
+local function getLocalHumanoid()
+	local char = LocalPlayer.Character
+	return char and char:FindFirstChildOfClass("Humanoid")
 end
 
 local WindUI = loadstring(game:HttpGet("https://raw.githubusercontent.com/Footagesus/WindUI/main/dist/main.lua"))()
@@ -54,12 +60,128 @@ Window:Tag({
 })
 
 local function notify(title, content)
-	WindUI:Notify({
-		Title = title,
-		Content = content,
-		Icon = "bell",
-		Duration = 4,
-	})
+	pcall(function()
+		WindUI:Notify({
+			Title = title,
+			Content = content,
+			Icon = "bell",
+			Duration = 4,
+		})
+	end)
+end
+
+local function makeBoxAdornment(part, color, transparency)
+	local box = Instance.new("BoxHandleAdornment")
+	box.Name = "OxyBox"
+	box.Adornee = part
+	box.AlwaysOnTop = true
+	box.ZIndex = 2
+	box.Transparency = transparency or 0.6
+	box.Color3 = color
+	box.Size = part.Size + Vector3.new(0.15, 0.15, 0.15)
+	box.Parent = part
+	return box
+end
+
+local fullbrightEnabled = false
+local fullbrightSaved = nil
+
+local function disableLightingEffects()
+	for _, c in ipairs(Lighting:GetChildren()) do
+		if c:IsA("PostEffect") then
+			pcall(function()
+				c.Enabled = false
+			end)
+		elseif c:IsA("Atmosphere") then
+			pcall(function()
+				c.Density = 0
+				c.Haze = 0
+			end)
+		end
+	end
+end
+
+local function saveLightingState()
+	if fullbrightSaved then
+		return
+	end
+	local effects = {}
+	for _, c in ipairs(Lighting:GetChildren()) do
+		if c:IsA("PostEffect") then
+			table.insert(effects, { inst = c, values = { Enabled = c.Enabled } })
+		elseif c:IsA("Atmosphere") then
+			table.insert(effects, { inst = c, values = { Density = c.Density, Haze = c.Haze } })
+		end
+	end
+	fullbrightSaved = {
+		Brightness = Lighting.Brightness,
+		ClockTime = Lighting.ClockTime,
+		GlobalShadows = Lighting.GlobalShadows,
+		Ambient = Lighting.Ambient,
+		OutdoorAmbient = Lighting.OutdoorAmbient,
+		FogEnd = Lighting.FogEnd,
+		effects = effects,
+	}
+end
+
+local function restoreLightingState()
+	if not fullbrightSaved then
+		return
+	end
+	local s = fullbrightSaved
+	fullbrightSaved = nil
+	pcall(function()
+		Lighting.Brightness = s.Brightness
+		Lighting.ClockTime = s.ClockTime
+		Lighting.GlobalShadows = s.GlobalShadows
+		Lighting.Ambient = s.Ambient
+		Lighting.OutdoorAmbient = s.OutdoorAmbient
+		Lighting.FogEnd = s.FogEnd
+	end)
+	for _, e in ipairs(s.effects) do
+		if e.inst and e.inst.Parent then
+			for k, v in pairs(e.values) do
+				pcall(function()
+					e.inst[k] = v
+				end)
+			end
+		end
+	end
+	local shadowFolder = Workspace:FindFirstChild("OpenCraftShadows")
+	if shadowFolder then
+		pcall(function()
+			shadowFolder:SetAttribute("On", true)
+		end)
+	end
+end
+
+local function applyFullbright()
+	if not fullbrightEnabled then
+		return
+	end
+	pcall(function()
+		Lighting.Brightness = 2
+		Lighting.ClockTime = 14
+		Lighting.GlobalShadows = false
+		Lighting.Ambient = Color3.fromRGB(255, 255, 255)
+		Lighting.OutdoorAmbient = Color3.fromRGB(255, 255, 255)
+		Lighting.FogEnd = 100000
+	end)
+	disableLightingEffects()
+	local shadowFolder = Workspace:FindFirstChild("OpenCraftShadows")
+	if shadowFolder and shadowFolder:GetAttribute("On") ~= false then
+		pcall(function()
+			shadowFolder:SetAttribute("On", false)
+		end)
+	end
+end
+
+local fullbrightBound = false
+local function fullbrightStep()
+	if not fullbrightEnabled then
+		return
+	end
+	applyFullbright()
 end
 
 local OreColors = {
@@ -80,7 +202,7 @@ local oreKindEnabled = {}
 for _, kind in ipairs(OreOrder) do
 	oreKindEnabled[kind] = true
 end
-local oreHighlights = {}
+local oreObjs = {}
 
 local function oreKindOf(name)
 	local lower = string.lower(name)
@@ -95,132 +217,171 @@ local function oreKindOf(name)
 	return nil
 end
 
-local function removeOreHighlight(part)
-	local h = oreHighlights[part]
-	if h then
-		oreHighlights[part] = nil
+local function removeOreESP(part)
+	local o = oreObjs[part]
+	if o then
+		oreObjs[part] = nil
 		pcall(function()
-			h:Destroy()
+			if o.highlight then
+				o.highlight:Destroy()
+			end
+			if o.box then
+				o.box:Destroy()
+			end
 		end)
 	end
 end
 
-local function addOreHighlight(part)
+local function addOreESP(part)
 	local kind = oreKindOf(part.Name)
 	if not kind or not oreKindEnabled[kind] or not part:IsA("BasePart") then
 		return
 	end
-	if oreHighlights[part] then
+	if oreObjs[part] then
 		return
 	end
+	local color = OreColors[kind]
 	local h = Instance.new("Highlight")
 	h.Name = "OxyOreESP"
 	h.Adornee = part
-	h.FillTransparency = 1
-	h.OutlineColor = OreColors[kind]
-	h.OutlineSize = 2
+	h.FillColor = color
+	h.FillTransparency = 0.75
+	h.OutlineColor = color
+	h.OutlineSize = 3
 	h.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
 	h.Parent = part
-	oreHighlights[part] = h
+	local box = makeBoxAdornment(part, color, 0.5)
+	oreObjs[part] = { highlight = h, box = box }
 end
 
+local lastOreCount = 0
+
 local function refreshOreESP()
+	local count = 0
 	if oreEnabled then
-		local world = Workspace:FindFirstChild("OpenCraftWorld")
-		if world then
-			for _, d in ipairs(world:GetDescendants()) do
-				if d:IsA("BasePart") then
-					addOreHighlight(d)
+		local roots = { Workspace }
+		for _, root in ipairs(roots) do
+			local ok, desc = pcall(function()
+				return root:GetDescendants()
+			end)
+			if ok then
+				for _, d in ipairs(desc) do
+					if d:IsA("BasePart") then
+						local kind = oreKindOf(d.Name)
+						if kind and oreKindEnabled[kind] then
+							addOreESP(d)
+						end
+					end
 				end
 			end
 		end
+		for part in pairs(oreObjs) do
+			count += 1
+		end
 	end
+	lastOreCount = count
 	local stale = {}
-	for part in pairs(oreHighlights) do
+	for part in pairs(oreObjs) do
 		local kind = oreKindOf(part.Name)
 		if not oreEnabled or not part.Parent or not kind or not oreKindEnabled[kind] then
 			table.insert(stale, part)
 		end
 	end
 	for _, part in ipairs(stale) do
-		removeOreHighlight(part)
+		removeOreESP(part)
 	end
+	return count
 end
 
 task.spawn(function()
 	while true do
-		task.wait(0.4)
+		task.wait(0.8)
 		pcall(refreshOreESP)
 	end
 end)
 
 local ChestColor = Color3.fromHex("#FFC400")
 local storageEnabled = false
-local storageHighlights = {}
-local StorageFolders = { "OpenCraftBlockEntities", "OpenCraftWorld" }
+local storageObjs = {}
 
 local function isChestBase(inst)
 	return inst:IsA("BasePart") and string.lower(inst.Name) == "chest_base"
 end
 
-local function removeStorageHighlight(part)
-	local h = storageHighlights[part]
-	if h then
-		storageHighlights[part] = nil
+local function removeStorageESP(part)
+	local o = storageObjs[part]
+	if o then
+		storageObjs[part] = nil
 		pcall(function()
-			h:Destroy()
+			if o.highlight then
+				o.highlight:Destroy()
+			end
+			if o.box then
+				o.box:Destroy()
+			end
 		end)
 	end
 end
 
-local function addStorageHighlight(part)
-	if not isChestBase(part) or storageHighlights[part] then
+local function addStorageESP(part)
+	if not isChestBase(part) or storageObjs[part] then
 		return
 	end
 	local h = Instance.new("Highlight")
 	h.Name = "OxyStorageESP"
 	h.Adornee = part
-	h.FillTransparency = 1
+	h.FillColor = ChestColor
+	h.FillTransparency = 0.75
 	h.OutlineColor = ChestColor
-	h.OutlineSize = 2
+	h.OutlineSize = 3
 	h.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
 	h.Parent = part
-	storageHighlights[part] = h
+	local box = makeBoxAdornment(part, ChestColor, 0.5)
+	storageObjs[part] = { highlight = h, box = box }
 end
 
+local lastChestCount = 0
+
 local function refreshStorageESP()
+	local count = 0
 	if storageEnabled then
-		for _, folderName in ipairs(StorageFolders) do
-			local folder = Workspace:FindFirstChild(folderName)
-			if folder then
-				for _, d in ipairs(folder:GetDescendants()) do
-					if isChestBase(d) then
-						addStorageHighlight(d)
-					end
+		local ok, desc = pcall(function()
+			return Workspace:GetDescendants()
+		end)
+		if ok then
+			for _, d in ipairs(desc) do
+				if isChestBase(d) then
+					addStorageESP(d)
 				end
 			end
 		end
+		for _ in pairs(storageObjs) do
+			count += 1
+		end
 	end
+	lastChestCount = count
 	local stale = {}
-	for part in pairs(storageHighlights) do
+	for part in pairs(storageObjs) do
 		if not storageEnabled or not part.Parent or not isChestBase(part) then
 			table.insert(stale, part)
 		end
 	end
 	for _, part in ipairs(stale) do
-		removeStorageHighlight(part)
+		removeStorageESP(part)
 	end
+	return count
 end
 
 task.spawn(function()
 	while true do
-		task.wait(0.4)
+		task.wait(0.8)
 		pcall(refreshStorageESP)
 	end
 end)
 
 local playerEspEnabled = false
 local playerEspObjs = {}
+local lastPlayerCount = 0
 
 local function removePlayerEsp(plr)
 	local e = playerEspObjs[plr]
@@ -233,17 +394,22 @@ local function removePlayerEsp(plr)
 			if e.billboard then
 				e.billboard:Destroy()
 			end
+			if e.box then
+				e.box:Destroy()
+			end
 		end)
 	end
 end
 
 local function createPlayerEsp(plr, char, hrp)
+	local color = Color3.fromHex("#FF3B3B")
 	local hl = Instance.new("Highlight")
 	hl.Name = "OxyPlayerESP"
 	hl.Adornee = char
-	hl.FillColor = Color3.fromHex("#FF3B3B")
+	hl.FillColor = color
 	hl.FillTransparency = 0.65
-	hl.OutlineColor = Color3.fromHex("#FF3B3B")
+	hl.OutlineColor = color
+	hl.OutlineSize = 2
 	hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
 	hl.Parent = char
 
@@ -251,7 +417,7 @@ local function createPlayerEsp(plr, char, hrp)
 	bb.Name = "OxyPlayerESPTag"
 	bb.Adornee = hrp
 	bb.AlwaysOnTop = true
-	bb.Size = UDim2.fromOffset(210, 46)
+	bb.Size = UDim2.fromOffset(220, 46)
 	bb.StudsOffset = Vector3.new(0, 2.8, 0)
 
 	local label = Instance.new("TextLabel")
@@ -265,11 +431,16 @@ local function createPlayerEsp(plr, char, hrp)
 	label.Parent = bb
 
 	bb.Parent = hrp
-	return { highlight = hl, billboard = bb, label = label }
+	local box = makeBoxAdornment(hrp, color, 0.5)
+	pcall(function()
+		box.Size = hrp.Size + Vector3.new(0.3, 0.3, 0.3)
+	end)
+	return { highlight = hl, billboard = bb, label = label, box = box }
 end
 
 local function refreshPlayerESP()
 	local localRoot = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+	local count = 0
 
 	for _, plr in ipairs(Players:GetPlayers()) do
 		local char = plr.Character
@@ -284,6 +455,7 @@ local function refreshPlayerESP()
 			local hum = char:FindFirstChildOfClass("Humanoid")
 			local dist = localRoot and (hrp.Position - localRoot.Position).Magnitude or 0
 			e.label.Text = string.format("%s | %d HP | %dm", plr.Name, hum and math.floor(hum.Health) or 0, math.floor(dist))
+			count += 1
 		else
 			removePlayerEsp(plr)
 		end
@@ -294,6 +466,8 @@ local function refreshPlayerESP()
 			removePlayerEsp(plr)
 		end
 	end
+	lastPlayerCount = count
+	return count
 end
 
 task.spawn(function()
@@ -309,11 +483,6 @@ local jumpPowerValue = 59
 local DefaultWalkSpeed = 17.2
 local DefaultJumpPower = 58.9
 local applyingMove = false
-
-local function getLocalHumanoid()
-	local char = LocalPlayer.Character
-	return char and char:FindFirstChildOfClass("Humanoid")
-end
 
 local function setHumanoidProp(hum, prop, value)
 	applyingMove = true
@@ -359,120 +528,6 @@ if getrawmetatable and setreadonly and newcclosure then
 		pcall(setreadonly, mt, true)
 	end
 end
-
-local VisualsTab = Window:Tab({
-	Title = "Visuals",
-	Icon = "eye",
-})
-
-VisualsTab:Section({
-	Title = "Ores",
-})
-
-VisualsTab:Toggle({
-	Title = "Ore ESP",
-	Desc = "Outline ores in the world",
-	Value = false,
-	Callback = function(state)
-		oreEnabled = state
-		refreshOreESP()
-	end,
-})
-
-for _, kind in ipairs(OreOrder) do
-	local color = OreColors[kind]
-	VisualsTab:Toggle({
-		Title = string.upper(string.sub(kind, 1, 1)) .. string.sub(kind, 2) .. " Ore",
-		Desc = string.format("Color: #%02X%02X%02X (normal + deepslate)", color.R * 255, color.G * 255, color.B * 255),
-		Value = true,
-		Callback = function(state)
-			oreKindEnabled[kind] = state
-			refreshOreESP()
-		end,
-	})
-end
-
-VisualsTab:Section({
-	Title = "Storage",
-})
-
-VisualsTab:Toggle({
-	Title = "Chest ESP",
-	Desc = "Outline chest bases (normal + double chests)",
-	Value = false,
-	Callback = function(state)
-		storageEnabled = state
-		refreshStorageESP()
-	end,
-})
-
-VisualsTab:Section({
-	Title = "Players",
-})
-
-VisualsTab:Toggle({
-	Title = "Player ESP",
-	Desc = "Highlight players with name, health and distance",
-	Value = false,
-	Callback = function(state)
-		playerEspEnabled = state
-		refreshPlayerESP()
-	end,
-})
-
-local MovementTab = Window:Tab({
-	Title = "Movement",
-	Icon = "move",
-})
-
-MovementTab:Section({
-	Title = "Humanoid Movement",
-})
-
-MovementTab:Toggle({
-	Title = "Enable Movement Override",
-	Desc = "Applies custom WalkSpeed and JumpPower",
-	Value = false,
-	Callback = function(state)
-		movementEnabled = state
-		if not state then
-			local char = LocalPlayer.Character
-			local hum = char and char:FindFirstChildOfClass("Humanoid")
-			if hum then
-				hum.WalkSpeed = DefaultWalkSpeed
-				hum.JumpPower = DefaultJumpPower
-			end
-		end
-	end,
-})
-
-MovementTab:Slider({
-	Title = "Walk Speed",
-	Desc = "Default: 17",
-	Step = 1,
-	Value = {
-		Min = 17,
-		Max = 200,
-		Default = 17,
-	},
-	Callback = function(value)
-		walkSpeedValue = value
-	end,
-})
-
-MovementTab:Slider({
-	Title = "Jump Power",
-	Desc = "Default: 59",
-	Step = 1,
-	Value = {
-		Min = 59,
-		Max = 300,
-		Default = 59,
-	},
-	Callback = function(value)
-		jumpPowerValue = value
-	end,
-})
 
 local Remotes = ReplicatedStorage:WaitForChild("OpenCraftRemotes")
 local ShootBowRemote = Remotes:WaitForChild("ShootBow")
@@ -682,6 +737,157 @@ task.spawn(function()
 	end
 end)
 
+local VisualsTab = Window:Tab({
+	Title = "Visuals",
+	Icon = "eye",
+})
+
+VisualsTab:Section({
+	Title = "Lighting",
+})
+
+VisualsTab:Toggle({
+	Title = "Fullbright",
+	Desc = "Removes night darkness, shadows and fog",
+	Value = false,
+	Callback = function(state)
+		fullbrightEnabled = state
+		if state then
+			saveLightingState()
+			if not fullbrightBound then
+				fullbrightBound = true
+				RunService:BindToRenderStep("OxyFullbright", Enum.RenderPriority.Last.Value, fullbrightStep)
+			end
+			applyFullbright()
+		else
+			if fullbrightBound then
+				fullbrightBound = false
+				pcall(function()
+					RunService:UnbindFromRenderStep("OxyFullbright")
+				end)
+			end
+			restoreLightingState()
+		end
+	end,
+})
+
+VisualsTab:Section({
+	Title = "Ores",
+})
+
+VisualsTab:Toggle({
+	Title = "Ore ESP",
+	Desc = "Outline ores in the world",
+	Value = false,
+	Callback = function(state)
+		oreEnabled = state
+		local n = refreshOreESP()
+		if state then
+			notify("Ore ESP", string.format("%d ore parts highlighted", n))
+		end
+	end,
+})
+
+for _, kind in ipairs(OreOrder) do
+	local color = OreColors[kind]
+	VisualsTab:Toggle({
+		Title = string.upper(string.sub(kind, 1, 1)) .. string.sub(kind, 2) .. " Ore",
+		Desc = string.format("Color: #%02X%02X%02X (normal + deepslate)", color.R * 255, color.G * 255, color.B * 255),
+		Value = true,
+		Callback = function(state)
+			oreKindEnabled[kind] = state
+			refreshOreESP()
+		end,
+	})
+end
+
+VisualsTab:Section({
+	Title = "Storage",
+})
+
+VisualsTab:Toggle({
+	Title = "Chest ESP",
+	Desc = "Outline chest bases (normal + double chests)",
+	Value = false,
+	Callback = function(state)
+		storageEnabled = state
+		local n = refreshStorageESP()
+		if state then
+			notify("Chest ESP", string.format("%d chest bases highlighted", n))
+		end
+	end,
+})
+
+VisualsTab:Section({
+	Title = "Players",
+})
+
+VisualsTab:Toggle({
+	Title = "Player ESP",
+	Desc = "Highlight players with name, health and distance",
+	Value = false,
+	Callback = function(state)
+		playerEspEnabled = state
+		local n = refreshPlayerESP()
+		if state then
+			notify("Player ESP", string.format("%d players highlighted", n))
+		end
+	end,
+})
+
+local MovementTab = Window:Tab({
+	Title = "Movement",
+	Icon = "move",
+})
+
+MovementTab:Section({
+	Title = "Humanoid Movement",
+})
+
+MovementTab:Toggle({
+	Title = "Enable Movement Override",
+	Desc = "Applies custom WalkSpeed and JumpPower",
+	Value = false,
+	Callback = function(state)
+		movementEnabled = state
+		if not state then
+			local hum = getLocalHumanoid()
+			if hum then
+				setHumanoidProp(hum, "WalkSpeed", DefaultWalkSpeed)
+				setHumanoidProp(hum, "JumpPower", DefaultJumpPower)
+			end
+		end
+	end,
+})
+
+MovementTab:Slider({
+	Title = "Walk Speed",
+	Desc = "Default: 17",
+	Step = 1,
+	Value = {
+		Min = 17,
+		Max = 200,
+		Default = 17,
+	},
+	Callback = function(value)
+		walkSpeedValue = value
+	end,
+})
+
+MovementTab:Slider({
+	Title = "Jump Power",
+	Desc = "Default: 59",
+	Step = 1,
+	Value = {
+		Min = 59,
+		Max = 300,
+		Default = 59,
+	},
+	Callback = function(value)
+		jumpPowerValue = value
+	end,
+})
+
 local CombatTab = Window:Tab({
 	Title = "Combat",
 	Icon = "swords",
@@ -702,7 +908,6 @@ CombatTab:Toggle({
 
 CombatTab:Toggle({
 	Title = "Silent Aim Target Mobs",
-	Desc = "Also target mobs when no setting excludes them",
 	Value = false,
 	Callback = function(state)
 		silentAimMobs = state
