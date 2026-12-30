@@ -6,7 +6,20 @@ end
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
 local RunService = game:GetService("RunService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local LocalPlayer = Players.LocalPlayer
+
+local function getLocalDimension()
+	return LocalPlayer:GetAttribute("Dimension") or "overworld"
+end
+
+local function sameDimension(inst)
+	local d = inst:GetAttribute("Dimension")
+	if typeof(d) ~= "string" then
+		d = "overworld"
+	end
+	return d == getLocalDimension()
+end
 
 local WindUI = loadstring(game:HttpGet("https://raw.githubusercontent.com/Footagesus/WindUI/main/dist/main.lua"))()
 
@@ -261,7 +274,7 @@ local function refreshPlayerESP()
 	for _, plr in ipairs(Players:GetPlayers()) do
 		local char = plr.Character
 		local hrp = char and char:FindFirstChild("HumanoidRootPart")
-		if plr ~= LocalPlayer and playerEspEnabled and char and hrp then
+		if plr ~= LocalPlayer and playerEspEnabled and char and hrp and sameDimension(plr) then
 			local e = playerEspObjs[plr]
 			if not e or e.highlight.Adornee ~= char then
 				removePlayerEsp(plr)
@@ -295,20 +308,57 @@ local walkSpeedValue = 17
 local jumpPowerValue = 59
 local DefaultWalkSpeed = 17.2
 local DefaultJumpPower = 58.9
+local applyingMove = false
+
+local function getLocalHumanoid()
+	local char = LocalPlayer.Character
+	return char and char:FindFirstChildOfClass("Humanoid")
+end
+
+local function setHumanoidProp(hum, prop, value)
+	applyingMove = true
+	pcall(function()
+		hum[prop] = value
+	end)
+	applyingMove = false
+end
 
 local function applyMovement()
-	local char = LocalPlayer.Character
-	local hum = char and char:FindFirstChildOfClass("Humanoid")
-	if hum then
-		if movementEnabled then
-			hum.UseJumpPower = true
-			hum.WalkSpeed = walkSpeedValue
-			hum.JumpPower = jumpPowerValue
+	local hum = getLocalHumanoid()
+	if hum and movementEnabled then
+		hum.UseJumpPower = true
+		if hum.WalkSpeed ~= walkSpeedValue then
+			setHumanoidProp(hum, "WalkSpeed", walkSpeedValue)
+		end
+		if hum.JumpPower ~= jumpPowerValue then
+			setHumanoidProp(hum, "JumpPower", jumpPowerValue)
 		end
 	end
 end
 
 RunService.Heartbeat:Connect(applyMovement)
+
+if getrawmetatable and setreadonly and newcclosure then
+	local mt = getrawmetatable(game)
+	if mt and mt.__newindex and pcall(setreadonly, mt, false) then
+		local oldNewindex = mt.__newindex
+		mt.__newindex = newcclosure(function(self, key, value)
+			if movementEnabled and not applyingMove and (key == "WalkSpeed" or key == "JumpPower") then
+				local ok, isOurs = pcall(function()
+					return typeof(self) == "Instance" and self:IsA("Humanoid") and self == getLocalHumanoid()
+				end)
+				if ok and isOurs then
+					applyingMove = true
+					oldNewindex(self, key, key == "WalkSpeed" and walkSpeedValue or jumpPowerValue)
+					applyingMove = false
+					return
+				end
+			end
+			return oldNewindex(self, key, value)
+		end)
+		pcall(setreadonly, mt, true)
+	end
+end
 
 local VisualsTab = Window:Tab({
 	Title = "Visuals",
@@ -424,14 +474,364 @@ MovementTab:Slider({
 	end,
 })
 
+local Remotes = ReplicatedStorage:WaitForChild("OpenCraftRemotes")
+local ShootBowRemote = Remotes:WaitForChild("ShootBow")
+local AttackEntityRemote = Remotes:WaitForChild("AttackEntity")
+
+local silentAimEnabled = false
+local silentAimFov = 90
+local silentAimRange = 120
+local silentAimMobs = false
+
+local aimbotEnabled = false
+local aimbotFov = 60
+local aimbotRange = 120
+local aimbotMobs = false
+
+local killAuraEnabled = false
+local killAuraRange = 12
+local killAuraPlayers = true
+local killAuraMobs = true
+
+local function validatePlayer(plr)
+	if plr == LocalPlayer then
+		return nil
+	end
+	local char = plr.Character
+	if not char then
+		return nil
+	end
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	local hrp = char:FindFirstChild("HumanoidRootPart")
+	if not hum or hum.Health <= 0 or not hrp then
+		return nil
+	end
+	if not sameDimension(plr) then
+		return nil
+	end
+	if Workspace:GetAttribute("OC_PvP") == false then
+		return nil
+	end
+	local head = char:FindFirstChild("Head")
+	local point = head and head:IsA("BasePart") and head.Position or hrp.Position
+	return { kind = "player", plr = plr, char = char, hum = hum, root = hrp, point = point, id = plr.UserId }
+end
+
+local function collectMobs()
+	local list = {}
+	local folder = Workspace:FindFirstChild("OpenCraftMobsClient")
+	if not folder then
+		return list
+	end
+	local seen = {}
+	for _, d in ipairs(folder:GetDescendants()) do
+		local mobId = d:GetAttribute("MobId")
+		if typeof(mobId) == "string" and mobId ~= "" and not seen[mobId] then
+			local model = d:IsA("Model") and d or d:FindFirstAncestorOfClass("Model")
+			if model then
+				seen[mobId] = true
+				local okDim, mobDim = pcall(function()
+					return model:GetAttribute("Dimension") or d:GetAttribute("Dimension")
+				end)
+				if not okDim or typeof(mobDim) ~= "string" or mobDim == getLocalDimension() then
+					local point
+					if d:IsA("BasePart") then
+						point = d.Position
+					else
+						local okBox, cf = pcall(function()
+							return model:GetBoundingBox()
+						end)
+						if okBox and cf then
+							point = cf.Position
+						end
+					end
+					if point then
+						table.insert(list, { kind = "mob", id = mobId, model = model, point = point })
+					end
+				end
+			end
+		end
+	end
+	return list
+end
+
+local function collectTargets(includePlayers, includeMobs)
+	local list = {}
+	if includePlayers then
+		for _, plr in ipairs(Players:GetPlayers()) do
+			local t = validatePlayer(plr)
+			if t then
+				table.insert(list, t)
+			end
+		end
+	end
+	if includeMobs then
+		for _, t in ipairs(collectMobs()) do
+			table.insert(list, t)
+		end
+	end
+	return list
+end
+
+local function findFovTarget(fovDeg, maxRange, includeMobs)
+	local cam = Workspace.CurrentCamera
+	local hum = getLocalHumanoid()
+	if not cam or not hum or hum.Health <= 0 then
+		return nil
+	end
+	local origin = cam.CFrame.Position
+	local look = cam.CFrame.LookVector
+	local best, bestAngle = nil, math.rad(fovDeg * 0.5)
+	for _, t in ipairs(collectTargets(true, includeMobs)) do
+		local delta = t.point - origin
+		local dist = delta.Magnitude
+		if dist > 0.5 and dist <= maxRange then
+			local angle = math.acos(math.clamp(look:Dot(delta.Unit), -1, 1))
+			if angle <= bestAngle then
+				bestAngle = angle
+				best = t
+			end
+		end
+	end
+	return best
+end
+
+if getrawmetatable and setreadonly and getnamecallmethod and newcclosure then
+	local gameMt = getrawmetatable(game)
+	if gameMt and gameMt.__namecall and pcall(setreadonly, gameMt, false) then
+		local oldNamecall = gameMt.__namecall
+		gameMt.__namecall = newcclosure(function(self, ...)
+			local method = getnamecallmethod()
+			if method == "FireServer" and silentAimEnabled and typeof(self) == "Instance" and self.Name == "ShootBow" then
+				local args = table.pack(...)
+				local data = args[1]
+				if type(data) == "table" then
+					local origin = data.origin
+					if typeof(origin) ~= "Vector3" then
+						local cam = Workspace.CurrentCamera
+						origin = cam and cam.CFrame.Position or Vector3.new(0, 0, 0)
+					end
+					local target = findFovTarget(silentAimFov, silentAimRange, silentAimMobs)
+					if target then
+						local dir = target.point - origin
+						if dir.Magnitude > 0.01 then
+							data.direction = dir.Unit
+						end
+					end
+				end
+				return oldNamecall(self, table.unpack(args, 1, args.n))
+			end
+			return oldNamecall(self, ...)
+		end)
+		pcall(setreadonly, gameMt, true)
+	end
+end
+
+local function aimbotStep()
+	if not aimbotEnabled then
+		return
+	end
+	local cam = Workspace.CurrentCamera
+	if not cam then
+		return
+	end
+	local target = findFovTarget(aimbotFov, aimbotRange, aimbotMobs)
+	if target then
+		cam.CFrame = CFrame.lookAt(cam.CFrame.Position, target.point)
+	end
+end
+
+local lastKillAuraAttack = 0
+
+task.spawn(function()
+	while true do
+		task.wait(0.1)
+		if killAuraEnabled then
+			local now = os.clock()
+			if now - lastKillAuraAttack >= 0.5 then
+				local hum = getLocalHumanoid()
+				local char = LocalPlayer.Character
+				local root = char and char:FindFirstChild("HumanoidRootPart")
+				if hum and hum.Health > 0 and root then
+					local best, bestDist = nil, killAuraRange
+					for _, t in ipairs(collectTargets(killAuraPlayers, killAuraMobs)) do
+						local d = (t.point - root.Position).Magnitude
+						if d <= bestDist then
+							bestDist = d
+							best = t
+						end
+					end
+					if best then
+						lastKillAuraAttack = now
+						pcall(function()
+							AttackEntityRemote:FireServer({
+								targetType = best.kind,
+								targetId = best.id,
+								isSprinting = false,
+								charge = 1,
+								ground = true,
+								fall = false,
+								aim = best.point,
+								held = false,
+							})
+						end)
+					end
+				end
+			end
+		end
+	end
+end)
+
 local CombatTab = Window:Tab({
 	Title = "Combat",
 	Icon = "swords",
 })
 
-CombatTab:Paragraph({
-	Title = "Bow features coming soon",
-	Desc = "Silent aim, aimbot and kill aura will be added once the bow remote and target data are mapped.",
-	Image = "solar:info-circle-bold",
-	Color = "Yellow",
+CombatTab:Section({
+	Title = "Bow Silent Aim",
+})
+
+CombatTab:Toggle({
+	Title = "Silent Aim",
+	Desc = "Redirects ShootBow direction to the nearest player in FOV",
+	Value = false,
+	Callback = function(state)
+		silentAimEnabled = state
+	end,
+})
+
+CombatTab:Toggle({
+	Title = "Silent Aim Target Mobs",
+	Desc = "Also target mobs when no setting excludes them",
+	Value = false,
+	Callback = function(state)
+		silentAimMobs = state
+	end,
+})
+
+CombatTab:Slider({
+	Title = "Silent Aim FOV",
+	Desc = "Degrees",
+	Step = 1,
+	Value = {
+		Min = 10,
+		Max = 360,
+		Default = 90,
+	},
+	Callback = function(value)
+		silentAimFov = value
+	end,
+})
+
+CombatTab:Slider({
+	Title = "Silent Aim Range",
+	Desc = "Studs",
+	Step = 5,
+	Value = {
+		Min = 10,
+		Max = 400,
+		Default = 120,
+	},
+	Callback = function(value)
+		silentAimRange = value
+	end,
+})
+
+CombatTab:Section({
+	Title = "Aimbot",
+})
+
+CombatTab:Toggle({
+	Title = "Aimbot",
+	Desc = "Locks camera onto the nearest target in FOV",
+	Value = false,
+	Callback = function(state)
+		aimbotEnabled = state
+		if state then
+			RunService:BindToRenderStep("OxyAimbot", Enum.RenderPriority.Camera.Value + 1, aimbotStep)
+		else
+			pcall(function()
+				RunService:UnbindFromRenderStep("OxyAimbot")
+			end)
+		end
+	end,
+})
+
+CombatTab:Toggle({
+	Title = "Aimbot Target Mobs",
+	Value = false,
+	Callback = function(state)
+		aimbotMobs = state
+	end,
+})
+
+CombatTab:Slider({
+	Title = "Aimbot FOV",
+	Desc = "Degrees",
+	Step = 1,
+	Value = {
+		Min = 5,
+		Max = 180,
+		Default = 60,
+	},
+	Callback = function(value)
+		aimbotFov = value
+	end,
+})
+
+CombatTab:Slider({
+	Title = "Aimbot Range",
+	Desc = "Studs",
+	Step = 5,
+	Value = {
+		Min = 10,
+		Max = 400,
+		Default = 120,
+	},
+	Callback = function(value)
+		aimbotRange = value
+	end,
+})
+
+CombatTab:Section({
+	Title = "Kill Aura",
+})
+
+CombatTab:Toggle({
+	Title = "Kill Aura",
+	Desc = "Auto AttackEntity on the nearest target (hold a melee weapon)",
+	Value = false,
+	Callback = function(state)
+		killAuraEnabled = state
+	end,
+})
+
+CombatTab:Toggle({
+	Title = "Kill Aura Players",
+	Value = true,
+	Callback = function(state)
+		killAuraPlayers = state
+	end,
+})
+
+CombatTab:Toggle({
+	Title = "Kill Aura Mobs",
+	Value = true,
+	Callback = function(state)
+		killAuraMobs = state
+	end,
+})
+
+CombatTab:Slider({
+	Title = "Kill Aura Range",
+	Desc = "Studs (~3-4 per block)",
+	Step = 1,
+	Value = {
+		Min = 4,
+		Max = 40,
+		Default = 12,
+	},
+	Callback = function(value)
+		killAuraRange = value
+	end,
 })
