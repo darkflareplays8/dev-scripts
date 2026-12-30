@@ -141,6 +141,71 @@ task.spawn(function()
 	end
 end)
 
+local ChestColor = Color3.fromHex("#FFC400")
+local storageEnabled = false
+local storageHighlights = {}
+local StorageFolders = { "OpenCraftBlockEntities", "OpenCraftWorld" }
+
+local function isChestBase(inst)
+	return inst:IsA("BasePart") and string.lower(inst.Name) == "chest_base"
+end
+
+local function removeStorageHighlight(part)
+	local h = storageHighlights[part]
+	if h then
+		storageHighlights[part] = nil
+		pcall(function()
+			h:Destroy()
+		end)
+	end
+end
+
+local function addStorageHighlight(part)
+	if not isChestBase(part) or storageHighlights[part] then
+		return
+	end
+	local h = Instance.new("Highlight")
+	h.Name = "OxyStorageESP"
+	h.Adornee = part
+	h.FillTransparency = 1
+	h.OutlineColor = ChestColor
+	h.OutlineSize = 2
+	h.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+	h.Parent = part
+	storageHighlights[part] = h
+end
+
+local function refreshStorageESP()
+	if storageEnabled then
+		for _, folderName in ipairs(StorageFolders) do
+			local folder = Workspace:FindFirstChild(folderName)
+			if folder then
+				for _, d in ipairs(folder:GetDescendants()) do
+					if isChestBase(d) then
+						addStorageHighlight(d)
+					end
+				end
+			end
+		end
+	end
+	local stale = {}
+	for part in pairs(storageHighlights) do
+		if not storageEnabled or not part.Parent or not isChestBase(part) then
+			table.insert(stale, part)
+		end
+	end
+	for _, part in ipairs(stale) do
+		removeStorageHighlight(part)
+	end
+end
+
+task.spawn(function()
+	while true do
+		task.wait(0.4)
+		pcall(refreshStorageESP)
+	end
+end)
+
 local playerEspEnabled = false
 local playerEspObjs = {}
 
@@ -276,6 +341,20 @@ for _, kind in ipairs(OreOrder) do
 		end,
 	})
 end
+
+VisualsTab:Section({
+	Title = "Storage",
+})
+
+VisualsTab:Toggle({
+	Title = "Chest ESP",
+	Desc = "Outline chest bases (normal + double chests)",
+	Value = false,
+	Callback = function(state)
+		storageEnabled = state
+		refreshStorageESP()
+	end,
+})
 
 VisualsTab:Section({
 	Title = "Players",
