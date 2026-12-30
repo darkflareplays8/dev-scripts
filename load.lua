@@ -1,7 +1,7 @@
 local PLACE_ID = 114933900009778
-local SCRIPT_URL = "https://raw.githubusercontent.com/darkflareplays8/dev-scripts/main/scripts/recon.lua"
+local SCRIPT_URL = "https://raw.githubusercontent.com/darkflareplays8/dev-scripts/main/scripts/oxycontin.lua"
 local CACHE_BUSTER = "?t=" .. tostring(os.time()) .. tostring(math.random(100000, 999999))
-local LOCAL_PATH = "scripts/recon.lua"
+local LOCAL_PATH = "scripts/oxycontin.lua"
 
 if game.PlaceId ~= PLACE_ID then
     pcall(function()
