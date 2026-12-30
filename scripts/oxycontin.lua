@@ -86,21 +86,6 @@ end
 local fullbrightEnabled = false
 local fullbrightSaved = nil
 
-local function disableLightingEffects()
-	for _, c in ipairs(Lighting:GetChildren()) do
-		if c:IsA("PostEffect") then
-			pcall(function()
-				c.Enabled = false
-			end)
-		elseif c:IsA("Atmosphere") then
-			pcall(function()
-				c.Density = 0
-				c.Haze = 0
-			end)
-		end
-	end
-end
-
 local function saveLightingState()
 	if fullbrightSaved then
 		return
@@ -161,13 +146,13 @@ local function applyFullbright()
 	end
 	pcall(function()
 		Lighting.Brightness = 2
-		Lighting.ClockTime = 14
 		Lighting.GlobalShadows = false
 		Lighting.Ambient = Color3.fromRGB(255, 255, 255)
 		Lighting.OutdoorAmbient = Color3.fromRGB(255, 255, 255)
 		Lighting.FogEnd = 100000
+		Lighting.EnvironmentDiffuseScale = 1
+		Lighting.EnvironmentSpecularScale = 1
 	end)
-	disableLightingEffects()
 	local shadowFolder = Workspace:FindFirstChild("OpenCraftShadows")
 	if shadowFolder and shadowFolder:GetAttribute("On") ~= false then
 		pcall(function()
@@ -737,9 +722,80 @@ task.spawn(function()
 	end
 end)
 
+local function countTable(t)
+	local n = 0
+	for _ in pairs(t) do
+		n += 1
+	end
+	return n
+end
+
+local function runDiagnostics()
+	local out = {}
+	local ok, desc = pcall(function()
+		return Workspace:GetDescendants()
+	end)
+	local total = ok and #desc or -1
+	table.insert(out, "Workspace descendants: " .. tostring(total))
+	local oreParts, oreAny, chests = 0, 0, 0
+	local byKind = {}
+	local samples = {}
+	if ok then
+		for _, d in ipairs(desc) do
+			local lower = string.lower(d.Name)
+			if string.match(lower, "_ore$") then
+				oreAny += 1
+				local k = oreKindOf(d.Name)
+				if k then
+					byKind[k] = (byKind[k] or 0) + 1
+				end
+				if d:IsA("BasePart") then
+					oreParts += 1
+				end
+				if #samples < 4 then
+					table.insert(samples, d.ClassName .. " | " .. d:GetFullName())
+				end
+			end
+			if d:IsA("BasePart") and lower == "chest_base" then
+				chests += 1
+			end
+		end
+	end
+	table.insert(out, string.format("ore-named: %d total, %d BaseParts, chest_base: %d", oreAny, oreParts, chests))
+	local kinds = {}
+	for _, k in ipairs(OreOrder) do
+		if byKind[k] then
+			table.insert(kinds, k .. "=" .. byKind[k])
+		end
+	end
+	table.insert(out, "kinds: " .. (#kinds > 0 and table.concat(kinds, " ") or "none"))
+	for _, s in ipairs(samples) do
+		table.insert(out, "  " .. s)
+	end
+	table.insert(out, string.format("players: %d (localDim=%s)", #Players:GetPlayers(), getLocalDimension()))
+	for _, plr in ipairs(Players:GetPlayers()) do
+		table.insert(out, string.format("  %s dim=%s char=%s", plr.Name, tostring(plr:GetAttribute("Dimension")), plr.Character and "yes" or "no"))
+	end
+	table.insert(out, string.format("objs: ore=%d chest=%d player=%d", countTable(oreObjs), countTable(storageObjs), countTable(playerEspObjs)))
+	local text = table.concat(out, "\n")
+	if print then
+		print("[OxyDiagnostics]\n" .. text)
+	end
+	notify("ESP Diagnostics", text)
+	return text
+end
+
 local VisualsTab = Window:Tab({
 	Title = "Visuals",
 	Icon = "eye",
+})
+
+VisualsTab:Button({
+	Title = "ESP Diagnostics",
+	Desc = "Show what the ESP scan sees",
+	Callback = function()
+		runDiagnostics()
+	end,
 })
 
 VisualsTab:Section({
@@ -781,9 +837,11 @@ VisualsTab:Toggle({
 	Value = false,
 	Callback = function(state)
 		oreEnabled = state
-		local n = refreshOreESP()
-		if state then
-			notify("Ore ESP", string.format("%d ore parts highlighted", n))
+		local ok, res = pcall(refreshOreESP)
+		if not ok then
+			notify("Ore ESP error", tostring(res))
+		elseif state then
+			notify("Ore ESP", string.format("%d ore parts highlighted", res))
 		end
 	end,
 })
@@ -811,9 +869,11 @@ VisualsTab:Toggle({
 	Value = false,
 	Callback = function(state)
 		storageEnabled = state
-		local n = refreshStorageESP()
-		if state then
-			notify("Chest ESP", string.format("%d chest bases highlighted", n))
+		local ok, res = pcall(refreshStorageESP)
+		if not ok then
+			notify("Chest ESP error", tostring(res))
+		elseif state then
+			notify("Chest ESP", string.format("%d chest bases highlighted", res))
 		end
 	end,
 })
@@ -828,9 +888,11 @@ VisualsTab:Toggle({
 	Value = false,
 	Callback = function(state)
 		playerEspEnabled = state
-		local n = refreshPlayerESP()
-		if state then
-			notify("Player ESP", string.format("%d players highlighted", n))
+		local ok, res = pcall(refreshPlayerESP)
+		if not ok then
+			notify("Player ESP error", tostring(res))
+		elseif state then
+			notify("Player ESP", string.format("%d players highlighted", res))
 		end
 	end,
 })
