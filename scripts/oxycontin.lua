@@ -799,7 +799,7 @@ CombatTab:Section({
 
 CombatTab:Toggle({
 	Title = "Kill Aura",
-	Desc = "Auto AttackEntity on the nearest target (hold a melee weapon)",
+	Desc = "Auto AttackEntity on the nearest target with whatever is held",
 	Value = false,
 	Callback = function(state)
 		killAuraEnabled = state
